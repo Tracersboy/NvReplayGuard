@@ -25,7 +25,13 @@ A lightweight Windows system-tray watchdog (~20 KB binary, ~3–6 MB RAM, 0% idl
 
 ---
 
-## 快速编译与使用 / Build & Usage
+## 下载与使用 / Download & Usage
+
+### 方式一：直接下载（推荐）
+
+前往 [Releases 页面](https://github.com/Tracersboy/NvReplayGuard/releases/latest) 下载由 GitHub Actions 自动编译的 `NvReplayGuard.exe`（或 `NvReplayGuard-win-x64.zip`），双击运行即可。
+
+### 方式二：本地一键编译
 
 无需安装 Visual Studio 或 .NET SDK，直接使用 Windows 自带的 `.NET Framework 4.x` 编译器即可一键编译：
 
