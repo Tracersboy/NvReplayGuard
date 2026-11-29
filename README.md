@@ -12,16 +12,16 @@ A lightweight Windows system-tray watchdog (~20 KB binary, ~3–6 MB RAM, 0% idl
 - **零 Hook、零注入、零接触游戏进程**：
   - 不注入 DLL、不挂键盘钩子（无 `SetWindowsHookEx`）、不读写内存、不查游戏进程名。
   - 每 **60 秒** 仅只读检查 `%LOCALAPPDATA%\NVIDIA Corporation\NVIDIA Overlay\ShareSettings.json` 中的 `settings.video.irEnabled`，并自动读取你当前配置的开关热键（`DVRToggle`，默认 `Alt + Shift + F10`）。
-- **智能游戏避让（免疫 Wallpaper Engine 误报）**：
+- **智能游戏避让 + 无焦点穿透悬浮通知（免疫游戏勿扰模式 & Wallpaper Engine 误报）**：
   - 结合微软官方壳层 API `SHQueryUserNotificationState`（仅拦截 D3D 独占全屏/锁屏/演示模式，避免 Win11/Wallpaper Engine 的 `QUNS_BUSY` 误判）与 NVIDIA Overlay 自身的 `console.log` 显示状态（精准识别全屏与无边框全屏游戏）。
-  - **如果在游戏内**：**只弹一次系统通知提醒**，绝不在游戏中发模拟按键；切回桌面后自动触发热键恢复。
+  - **如果在游戏内**：弹出 **1 次**自绘无焦点鼠标穿透悬浮提示条（`WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW`，绕过 Windows 11 游戏勿扰屏蔽，绝不抢焦点/不切屏，4.5 秒后自动淡出），并附带可选轻提示音（独占全屏也能听见）；切回桌面后自动触发热键恢复。
 - **冷却防死循环保护**：
   - 触发热键 3 秒后自动复核是否真正恢复；若连续 2 次恢复失败，或恢复后 3 分钟内再次被 DRM/受保护内容关闭，自动进入 **15 分钟冷却期** 并弹窗提示，防止反复死循环。
 - **防打断输入保护**：
   - 检测到用户正按住 Shift / Ctrl / Alt / Win / 鼠标左右键时自动延后 10 秒再试。
 - **便捷托盘控制**：
   - 绿点 = 即时重放正常开启；橙点 = 已关闭/冷却中/游戏中暂缓；灰点 = 已暂停或 Overlay 未运行。
-  - 右键菜单支持：**立即检测并恢复**、**暂停守护**、**游戏中自动避让**、**仅弹窗提醒不自动按键**（纯通知模式）、**开机自动启动**、**打开运行日志**、**退出**。
+  - 右键菜单支持：**立即检测并恢复**、**测试悬浮提示条**、**暂停守护**、**游戏中自动避让**、**仅弹窗提醒不自动按键**（纯通知模式）、**提示音提醒**、**开机自动启动**、**打开运行日志**、**退出**。
 
 ---
 

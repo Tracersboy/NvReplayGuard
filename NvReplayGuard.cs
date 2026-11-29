@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
+using System.Media;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
@@ -35,6 +36,170 @@ namespace NvReplayGuard
         }
     }
 
+    /// <summary>
+    /// 纯标准 Win32 无焦点鼠标穿透悬浮提示条：
+    /// - 穿透 Windows 11 游戏勿扰模式，可在无边框全屏游戏右上角直接可见；
+    /// - WS_EX_NOACTIVATE + WS_EX_TRANSPARENT + WS_EX_TOOLWINDOW：绝不抢焦点、不切屏、鼠标点击直接穿透；
+    /// - 零 Hook、零注入、零接触游戏进程。
+    /// </summary>
+    sealed class OverlayToastForm : Form
+    {
+        private const int DisplayDurationMs = 4500;
+        private const int FadeIntervalMs = 30;
+        private const double MaxOpacity = 0.94;
+
+        private readonly string _title;
+        private readonly string _message;
+        private readonly Color _accentColor;
+        private readonly System.Windows.Forms.Timer _holdTimer;
+        private readonly System.Windows.Forms.Timer _fadeTimer;
+
+        public OverlayToastForm(string title, string message, Color accentColor)
+        {
+            _title = title ?? "";
+            _message = message ?? "";
+            _accentColor = accentColor;
+
+            FormBorderStyle = FormBorderStyle.None;
+            StartPosition = FormStartPosition.Manual;
+            ShowInTaskbar = false;
+            TopMost = true;
+            DoubleBuffered = true;
+            Width = 376;
+            Height = 82;
+            BackColor = Color.FromArgb(26, 30, 36);
+            Opacity = MaxOpacity;
+
+            Rectangle screen = Screen.PrimaryScreen.Bounds;
+            Location = new Point(screen.Right - Width - 24, screen.Top + 58);
+
+            _holdTimer = new System.Windows.Forms.Timer { Interval = DisplayDurationMs };
+            _holdTimer.Tick += (s, e) =>
+            {
+                _holdTimer.Stop();
+                _fadeTimer.Start();
+            };
+
+            _fadeTimer = new System.Windows.Forms.Timer { Interval = FadeIntervalMs };
+            _fadeTimer.Tick += (s, e) =>
+            {
+                if (Opacity > 0.08)
+                {
+                    Opacity -= 0.08;
+                }
+                else
+                {
+                    _fadeTimer.Stop();
+                    Close();
+                }
+            };
+        }
+
+        protected override bool ShowWithoutActivation
+        {
+            get { return true; }
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle |= WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED;
+                return cp;
+            }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM_MOUSEACTIVATE)
+            {
+                m.Result = (IntPtr)MA_NOACTIVATE;
+                return;
+            }
+            if (m.Msg == WM_NCHITTEST)
+            {
+                m.Result = (IntPtr)HTTRANSPARENT;
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        public void ShowPassive()
+        {
+            ShowWindow(Handle, SW_SHOWNOACTIVATE);
+            SetWindowPos(Handle, HWND_TOPMOST, Left, Top, Width, Height,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER);
+            _holdTimer.Start();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+
+            // 外边框
+            using (var borderPen = new Pen(Color.FromArgb(62, 70, 84), 1f))
+            {
+                g.DrawRectangle(borderPen, 0, 0, Width - 1, Height - 1);
+            }
+
+            // 左侧状态彩条
+            using (var accentBrush = new SolidBrush(_accentColor))
+            {
+                g.FillRectangle(accentBrush, 0, 0, 5, Height);
+            }
+
+            // 标题
+            using (var titleFont = new Font("Microsoft YaHei UI", 10f, FontStyle.Bold))
+            using (var titleBrush = new SolidBrush(Color.FromArgb(245, 248, 252)))
+            {
+                g.DrawString(_title, titleFont, titleBrush, new RectangleF(16, 11, Width - 26, 22));
+            }
+
+            // 正文
+            using (var bodyFont = new Font("Microsoft YaHei UI", 8.8f, FontStyle.Regular))
+            using (var bodyBrush = new SolidBrush(Color.FromArgb(196, 205, 218)))
+            {
+                g.DrawString(_message, bodyFont, bodyBrush, new RectangleF(16, 35, Width - 26, 40));
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _holdTimer.Stop();
+                _holdTimer.Dispose();
+                _fadeTimer.Stop();
+                _fadeTimer.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
+        private const int WS_EX_TOPMOST = 0x00000008;
+        private const int WS_EX_TRANSPARENT = 0x00000020;
+        private const int WS_EX_TOOLWINDOW = 0x00000080;
+        private const int WS_EX_LAYERED = 0x00080000;
+        private const int WS_EX_NOACTIVATE = 0x08000000;
+        private const int WM_MOUSEACTIVATE = 0x0021;
+        private const int MA_NOACTIVATE = 3;
+        private const int WM_NCHITTEST = 0x0084;
+        private const int HTTRANSPARENT = -1;
+        private const int SW_SHOWNOACTIVATE = 4;
+        private const uint SWP_NOACTIVATE = 0x0010;
+        private const uint SWP_SHOWWINDOW = 0x0040;
+        private const uint SWP_NOOWNERZORDER = 0x0200;
+        private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+
+        [DllImport("user32.dll")]
+        private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+    }
+
     sealed class GuardContext : ApplicationContext
     {
         private const int CheckIntervalMs = 60 * 1000;      // 每 1 分钟巡检一次
@@ -57,6 +222,7 @@ namespace NvReplayGuard
         private readonly ToolStripMenuItem _pauseItem;
         private readonly ToolStripMenuItem _avoidFullscreenItem;
         private readonly ToolStripMenuItem _notifyOnlyItem;
+        private readonly ToolStripMenuItem _soundItem;
         private readonly ToolStripMenuItem _autoStartItem;
         private readonly System.Windows.Forms.Timer _checkTimer;
         private readonly System.Windows.Forms.Timer _verifyTimer;
@@ -65,9 +231,11 @@ namespace NvReplayGuard
         private readonly Icon _iconGray;
         private readonly JavaScriptSerializer _json = new JavaScriptSerializer();
 
+        private OverlayToastForm _activeToast = null;
         private bool _paused = false;
         private bool _avoidFullscreen = true;
         private bool _notifyOnly = false;
+        private bool _soundEnabled = true;
         private bool _isVerifying = false;
         private bool _notifiedDefer = false;
         private int _consecutiveFailures = 0;
@@ -92,9 +260,12 @@ namespace NvReplayGuard
             var menu = new ContextMenuStrip();
             _statusItem = new ToolStripMenuItem("状态：初始化中...") { Enabled = false };
             var checkNowItem = new ToolStripMenuItem("立即检测并恢复", null, (s, e) => OnManualCheck());
+            var testToastItem = new ToolStripMenuItem("测试悬浮提示条", null, (s, e) =>
+                ShowNotice("NVIDIA 即时重放守护", "悬浮提示条正常（不抢焦点、鼠标穿透，支持游戏勿扰模式）。", ToolTipIcon.Info));
             _pauseItem = new ToolStripMenuItem("暂停守护（手动关闭重放时用）", null, (s, e) => TogglePause());
             _avoidFullscreenItem = new ToolStripMenuItem("游戏中自动避让（仅弹一次通知）", null, (s, e) => ToggleAvoidFullscreen()) { Checked = _avoidFullscreen };
             _notifyOnlyItem = new ToolStripMenuItem("仅弹窗提醒、不自动按键", null, (s, e) => ToggleNotifyOnly()) { Checked = _notifyOnly };
+            _soundItem = new ToolStripMenuItem("提示音提醒（独占全屏也可感知）", null, (s, e) => ToggleSound()) { Checked = _soundEnabled };
             _autoStartItem = new ToolStripMenuItem("开机自动启动", null, (s, e) => ToggleAutoStart()) { Checked = IsAutoStartEnabled() };
             var openLogItem = new ToolStripMenuItem("打开运行日志", null, (s, e) => OpenLog());
             var exitItem = new ToolStripMenuItem("退出", null, (s, e) => ExitGuard());
@@ -102,9 +273,11 @@ namespace NvReplayGuard
             menu.Items.Add(_statusItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(checkNowItem);
+            menu.Items.Add(testToastItem);
             menu.Items.Add(_pauseItem);
             menu.Items.Add(_avoidFullscreenItem);
             menu.Items.Add(_notifyOnlyItem);
+            menu.Items.Add(_soundItem);
             menu.Items.Add(_autoStartItem);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(openLogItem);
@@ -113,7 +286,7 @@ namespace NvReplayGuard
             _trayIcon = new NotifyIcon
             {
                 Icon = _iconGreen,
-                Text = "NVIDIA 即时重放守护 v2.1：启动中...",
+                Text = "NVIDIA 即时重放守护 v2.2：启动中...",
                 ContextMenuStrip = menu,
                 Visible = true
             };
@@ -128,11 +301,12 @@ namespace NvReplayGuard
 
             string blockReason;
             bool inGame = IsInGameOrLocked(out blockReason);
-            Log("NvReplayGuard v2.1 启动。监控文件: " + _shareSettingsPath +
+            Log("NvReplayGuard v2.2 启动。监控文件: " + _shareSettingsPath +
                 ", SendInput 大小=" + Marshal.SizeOf(typeof(INPUT)) +
                 ", 初始状态=" + (inGame ? blockReason : "桌面可恢复") +
                 ", 游戏避让=" + _avoidFullscreen +
-                ", 仅提醒=" + _notifyOnly);
+                ", 仅提醒=" + _notifyOnly +
+                ", 提示音=" + _soundEnabled);
             UpdateUiState(_iconGreen, "等待首次巡检（15秒后）");
             TrimMemory();
         }
@@ -189,7 +363,7 @@ namespace NvReplayGuard
                 UpdateUiState(_iconGray, "未检测到 NVIDIA Overlay 进程");
                 if (manual)
                 {
-                    ShowTip("NVIDIA Overlay 未运行", "未检测到 NVIDIA Overlay 进程，请先确认 NVIDIA App 覆盖层已开启。", ToolTipIcon.Warning);
+                    ShowNotice("NVIDIA Overlay 未运行", "未检测到 NVIDIA Overlay 进程，请先确认 NVIDIA App 覆盖层已开启。", ToolTipIcon.Warning);
                 }
                 TrimMemory();
                 return;
@@ -216,7 +390,7 @@ namespace NvReplayGuard
                 UpdateUiState(_iconGreen, "即时重放：已开启");
                 if (manual)
                 {
-                    ShowTip("即时重放状态正常", "当前 NVIDIA 即时重放已经处于开启状态。", ToolTipIcon.Info);
+                    ShowNotice("即时重放状态正常", "当前 NVIDIA 即时重放已经处于开启状态。", ToolTipIcon.Info);
                 }
                 TrimMemory();
                 return;
@@ -229,8 +403,8 @@ namespace NvReplayGuard
                 if (!_notifiedDefer)
                 {
                     _notifiedDefer = true;
-                    Log("检测到即时重放已关闭（当前为仅提醒模式，已弹一次通知）。");
-                    ShowTip("NVIDIA 即时重放已关闭", "当前处于「仅提醒模式」，请手动按 Alt+Shift+F10 重新开启。", ToolTipIcon.Warning);
+                    Log("检测到即时重放已关闭（当前为仅提醒模式，已弹一次悬浮通知）。");
+                    ShowNotice("NVIDIA 即时重放已关闭", "当前处于「仅提醒模式」，请手动按 Alt+Shift+F10 重新开启。", ToolTipIcon.Warning);
                 }
                 TrimMemory();
                 return;
@@ -246,8 +420,8 @@ namespace NvReplayGuard
                 if (!_notifiedDefer)
                 {
                     _notifiedDefer = true;
-                    Log("检测到即时重放已关闭，但当前处于游戏/锁屏状态 (" + blockReason + ")，仅弹一次通知并待切回桌面后自动恢复。");
-                    ShowTip("NVIDIA 即时重放已关闭", "当前正在游戏/全屏中，已自动避让不发按键；切回桌面将自动恢复，或手动按 Alt+Shift+F10。", ToolTipIcon.Warning);
+                    Log("检测到即时重放已关闭，但当前处于游戏/锁屏状态 (" + blockReason + ")，已弹出无焦点悬浮提示并待切回桌面后自动恢复。");
+                    ShowNotice("NVIDIA 即时重放已关闭", "游戏中已避让不发按键；可手动按 Alt+Shift+F10，或切回桌面自动恢复。", ToolTipIcon.Warning);
                 }
                 TrimMemory();
                 return;
@@ -316,7 +490,7 @@ namespace NvReplayGuard
                 Log("复核成功：即时重放已重新开启 (irEnabled=true)。");
                 _notifiedDefer = false;
                 UpdateUiState(_iconGreen, "即时重放：已自动恢复开启");
-                ShowTip("已自动恢复 NVIDIA 即时重放", "检测到即时重放被关闭，已通过热键自动重新开启。", ToolTipIcon.Info);
+                ShowNotice("已自动恢复 NVIDIA 即时重放", "检测到即时重放被关闭，已通过热键自动重新开启。", ToolTipIcon.Info);
             }
             else
             {
@@ -340,9 +514,9 @@ namespace NvReplayGuard
             _cooldownUntil = DateTime.Now.AddMinutes(CooldownMinutes);
             Log("进入 " + CooldownMinutes + " 分钟冷却期（至 " + _cooldownUntil.ToString("HH:mm:ss") + "），原因: " + reason);
             UpdateUiState(_iconAmber, "冷却中（至 " + _cooldownUntil.ToString("HH:mm") + "）");
-            ShowTip(
+            ShowNotice(
                 "即时重放守护已进入冷却",
-                reason + "。已暂停自动重试 " + CooldownMinutes + " 分钟，稍后自动恢复，也可右键点击托盘图标手动重试。",
+                reason + "。已暂停自动重试 " + CooldownMinutes + " 分钟，可右键托盘手动重试。",
                 ToolTipIcon.Warning);
         }
 
@@ -350,8 +524,6 @@ namespace NvReplayGuard
         {
             reason = null;
 
-            // 1. 微软官方壳层 API：仅在明确 D3D 独占全屏游戏 / 锁屏 / 演示模式时拦截
-            //    忽略 QUNS_BUSY(2)，因为 Wallpaper Engine / Win11 专注助手会让普通桌面也常驻 BUSY(2)
             int quns;
             int hr = SHQueryUserNotificationState(out quns);
             if (hr == 0)
@@ -373,8 +545,6 @@ namespace NvReplayGuard
                 }
             }
 
-            // 2. 只读解析 NVIDIA Overlay 自身日志 console.log 中最新的 OscDisplayService new display state
-            //    精准识别全屏与无边框全屏游戏，且完全不接触任何游戏进程
             bool nvFullscreen;
             bool nvBorderless;
             if (TryReadNvidiaDisplayState(out nvFullscreen, out nvBorderless) && (nvFullscreen || nvBorderless))
@@ -545,7 +715,7 @@ namespace NvReplayGuard
 
         private static bool AreUserInputKeysPressed()
         {
-            int[] checkKeys = { 0x10, 0x11, 0x12, 0x5B, 0x5C, 0x01, 0x02 }; // Shift, Ctrl, Alt, LWin, RWin, LMB, RMB
+            int[] checkKeys = { 0x10, 0x11, 0x12, 0x5B, 0x5C, 0x01, 0x02 };
             foreach (int vk in checkKeys)
             {
                 if ((GetAsyncKeyState(vk) & 0x8000) != 0)
@@ -624,6 +794,8 @@ namespace NvReplayGuard
                         if (af != null) _avoidFullscreen = Convert.ToInt32(af) != 0;
                         object no = key.GetValue("NotifyOnly");
                         if (no != null) _notifyOnly = Convert.ToInt32(no) != 0;
+                        object se = key.GetValue("SoundEnabled");
+                        if (se != null) _soundEnabled = Convert.ToInt32(se) != 0;
                     }
                 }
             }
@@ -640,6 +812,7 @@ namespace NvReplayGuard
                     {
                         key.SetValue("AvoidFullscreen", _avoidFullscreen ? 1 : 0, RegistryValueKind.DWord);
                         key.SetValue("NotifyOnly", _notifyOnly ? 1 : 0, RegistryValueKind.DWord);
+                        key.SetValue("SoundEnabled", _soundEnabled ? 1 : 0, RegistryValueKind.DWord);
                     }
                 }
             }
@@ -680,6 +853,14 @@ namespace NvReplayGuard
             _notifiedDefer = false;
             SavePreferences();
             Log("仅弹窗提醒模式设置为: " + _notifyOnly);
+        }
+
+        private void ToggleSound()
+        {
+            _soundEnabled = !_soundEnabled;
+            _soundItem.Checked = _soundEnabled;
+            SavePreferences();
+            Log("提示音提醒设置为: " + _soundEnabled);
         }
 
         private bool IsAutoStartEnabled()
@@ -746,6 +927,7 @@ namespace NvReplayGuard
             Log("用户退出 NvReplayGuard。");
             _checkTimer.Stop();
             _verifyTimer.Stop();
+            CloseActiveToast();
             _trayIcon.Visible = false;
             _trayIcon.Dispose();
             _iconGreen.Dispose();
@@ -764,8 +946,52 @@ namespace NvReplayGuard
             _trayIcon.Text = tooltip;
         }
 
-        private void ShowTip(string title, string text, ToolTipIcon icon)
+        private void CloseActiveToast()
         {
+            if (_activeToast != null && !_activeToast.IsDisposed)
+            {
+                try
+                {
+                    _activeToast.Close();
+                    _activeToast.Dispose();
+                }
+                catch { }
+            }
+            _activeToast = null;
+        }
+
+        private void ShowNotice(string title, string text, ToolTipIcon icon)
+        {
+            // 1. 自绘无焦点鼠标穿透悬浮条（穿透 Windows 11 游戏勿扰模式）
+            try
+            {
+                CloseActiveToast();
+                Color accent = (icon == ToolTipIcon.Warning || icon == ToolTipIcon.Error)
+                    ? Color.FromArgb(243, 156, 18)
+                    : Color.FromArgb(46, 204, 113);
+                _activeToast = new OverlayToastForm(title, text, accent);
+                _activeToast.ShowPassive();
+            }
+            catch { }
+
+            // 2. 可选系统轻提示音（独占全屏也能听到）
+            if (_soundEnabled)
+            {
+                try
+                {
+                    if (icon == ToolTipIcon.Warning || icon == ToolTipIcon.Error)
+                    {
+                        SystemSounds.Exclamation.Play();
+                    }
+                    else
+                    {
+                        SystemSounds.Asterisk.Play();
+                    }
+                }
+                catch { }
+            }
+
+            // 3. 同步写入 Windows 通知中心留档
             try
             {
                 _trayIcon.ShowBalloonTip(4000, title, text, icon);
