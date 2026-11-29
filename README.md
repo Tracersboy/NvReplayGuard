@@ -2,13 +2,31 @@
 
 超轻量的 **NVIDIA App 即时重放（Instant Replay）守护工具**，专门解决「每次想按快捷键保存最近 5 分钟精彩回放，才发现即时重放不知什么时候被关掉了（或开机没打开）」的痛点。
 
-A lightweight Windows system-tray watchdog (~20 KB binary, ~3–6 MB RAM, 0% idle CPU) that keeps **NVIDIA App Instant Replay** enabled without DLL hooks, memory access, or touching game processes.
+A lightweight Windows system-tray watchdog (~25 KB binary, ~3–6 MB RAM, 0% idle CPU) that keeps **NVIDIA App Instant Replay** enabled without DLL hooks, memory access, or touching game processes.
+
+---
+
+## 背景：为什么 NVIDIA 即时重放总会莫名其妙关闭？ / Background
+
+很多玩家习惯用 NVIDIA App（原 GeForce Experience）的「**即时重放（Instant Replay）**」功能随时回溯保存最近 5 分钟的游戏高光，但经常在打出精彩操作按下 `Alt + F10` 时，才发现即时重放早已处于关闭状态。常见原因主要有三个：
+
+1. **DRM 版权保护触发静默关闭（最常见原因）**
+   - 如果 NVIDIA Overlay 中开启了 **「桌面捕获（Desktop Capture）」**，只要电脑上（甚至只是浏览器后台标签页）打开过受 **HDCP / Widevine DRM 版权保护**的内容——例如 Netflix、Spotify、Apple Music、爱奇艺 / 腾讯视频 / 优酷、B 站大会员或部分高码率直播页，乃至 Windows 11 截图工具（`Win + Shift + S`）等受保护桌面场景——NVIDIA App 为遵守版权防录屏协议，会**立即强制关闭即时重放**。
+2. **关闭后不会自动恢复，且状态会延续到下次开机**
+   - 一旦被 DRM 触发关闭，NVIDIA App 会将关闭状态持久化写入本地配置（`ShareSettings.json` 中的 `"irEnabled": false`）。**即使你随后关掉了相关网页或播放器，NVIDIA App 也不会帮你重新打开**，甚至重启电脑后也会一直维持关闭状态，直到你某次想保存录像时才后知后觉。
+3. **显卡驱动更新或系统休眠唤醒偶发重置**
+   - 部分版本的 NVIDIA App 在升级驱动、休眠唤醒或切换显示状态后，也可能偶发把即时重放开关重置为关闭。
+
+> **为什么需要 NvReplayGuard？**
+> 治本的第一步是在 `Alt + Z` → 设置 → 视频捕获中**关闭「桌面捕获」**以避开绝大多数桌面 DRM 误杀；而 `NvReplayGuard` 负责兜底上双保险——在后台几乎零资源占用地每分钟巡检开关状态，回到桌面自动拉起，游戏内只弹一次无焦点悬浮提醒，遇到持续 DRM 拦截则自动进入冷却期。
+>
+> *合规说明：本工具**绝不绕过、干扰或破解任何 DRM 版权保护机制**，仅在离开受保护内容并处于正常桌面环境时，通过用户本机配置的 NVIDIA 官方快捷键恢复常规游戏回放录制。*
 
 ---
 
 ## 核心特性 / Features
 
-- **极低资源占用**：单文件原生编译（仅 ~20 KB），常驻内存约 **3~6 MB**，休眠巡检 **0% CPU**，零第三方依赖。
+- **极低资源占用**：单文件原生编译（仅 ~25 KB），常驻内存约 **3~6 MB**，休眠巡检 **0% CPU**，零第三方依赖。
 - **零 Hook、零注入、零接触游戏进程**：
   - 不注入 DLL、不挂键盘钩子（无 `SetWindowsHookEx`）、不读写内存、不查游戏进程名。
   - 每 **60 秒** 仅只读检查 `%LOCALAPPDATA%\NVIDIA Corporation\NVIDIA Overlay\ShareSettings.json` 中的 `settings.video.irEnabled`，并自动读取你当前配置的开关热键（`DVRToggle`，默认 `Alt + Shift + F10`）。
